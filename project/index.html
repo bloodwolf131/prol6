@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Практическая работа — История, Canvas, Web Workers</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- ================= НАВИГАЦИЯ (ИСТОРИЯ БРАУЗЕРА) ================= -->
+  <header class="toolbar">
+    <button id="btnBack" class="nav-btn" title="Назад" disabled>◀ Назад</button>
+    <button id="btnForward" class="nav-btn" title="Вперёд" disabled>Вперёд ▶</button>
+    <span class="page-label">Текущая страница: <strong id="currentPage">Главная</strong></span>
+  </header>
+
+  <nav class="menu">
+    <button class="menu-btn" data-page="home">Главная</button>
+    <button class="menu-btn" data-page="canvas">Графика (Canvas)</button>
+    <button class="menu-btn" data-page="worker">Веб-воркер</button>
+  </nav>
+
+  <main>
+    <!-- ================= СТРАНИЦА 1: ГЛАВНАЯ ================= -->
+    <section id="page-home" class="page active">
+      <h1>Добро пожаловать!</h1>
+      <p>Это демонстрационное приложение, которое объединяет три темы:</p>
+      <ul>
+        <li><strong>История браузера</strong> — кнопки «Назад» и «Вперёд» работают через <code>history.pushState</code> / <code>popstate</code>.</li>
+        <li><strong>Графика и анимация</strong> — интерактивный холст с анимацией через <code>requestAnimationFrame()</code>.</li>
+        <li><strong>Веб-воркеры</strong> — фоновые вычисления без блокировки интерфейса.</li>
+      </ul>
+      <p>Используйте меню сверху для перехода между разделами. Кнопки «Назад» / «Вперёд» отражают историю переходов.</p>
+    </section>
+
+    <!-- ================= СТРАНИЦА 2: CANVAS ================= -->
+    <section id="page-canvas" class="page">
+      <h1>Графика и анимация</h1>
+      <p>Кликайте по холсту, чтобы добавлять частицы. Они анимируются с помощью <code>requestAnimationFrame()</code>.</p>
+
+      <div class="canvas-controls">
+        <button id="btnAddParticles">Добавить 10 частиц</button>
+        <button id="btnClearCanvas">Очистить</button>
+        <label>
+          <input type="checkbox" id="chkTrails" checked />
+          Шлейфы (trails)
+        </label>
+        <span class="fps">FPS: <strong id="fpsCounter">0</strong></span>
+      </div>
+
+      <canvas id="canvas" width="800" height="450"></canvas>
+    </section>
+
+    <!-- ================= СТРАНИЦА 3: ВЕБ-ВОРКЕР ================= -->
+    <section id="page-worker" class="page">
+      <h1>Веб-воркер: фоновые вычисления</h1>
+      <p>Воркер вычисляет сумму простых чисел до заданного числа (тяжёлая операция). Интерфейс при этом остаётся отзывчивым.</p>
+
+      <div class="worker-controls">
+        <label>
+          Введите число N (до 5 000 000):
+          <input type="number" id="workerInput" value="1000000" min="1" max="5000000" />
+        </label>
+        <button id="btnStartWorker">Запустить вычисление</button>
+        <button id="btnStopWorker" disabled>Остановить</button>
+      </div>
+
+      <div id="workerStatus" class="status info">Ожидание запуска…</div>
+
+      <div class="worker-result">
+        <p>Результат: <strong id="workerResult">—</strong></p>
+        <p>Время выполнения: <strong id="workerTime">—</strong></p>
+      </div>
+
+      <p class="hint">Попробуйте во время вычисления подвигаться по меню или порисовать на Canvas — интерфейс не заблокирован.</p>
+    </section>
+  </main>
+
+  <script>
+    // ============================================================
+    // 1. НАВИГАЦИЯ ПО ИСТОРИИ БРАУЗЕРА
+    // ============================================================
+    (function initHistoryNavigation() {
+      const pages = {
+        home:   { title: 'Главная',          elementId: 'page-home' },
+        canvas: { title: 'Графика (Canvas)', elementId: 'page-canvas' },
+        worker: { title: 'Веб-воркер',        elementId: 'page-worker' }
+      };
+
+      const btnBack = document.getElementById('btnBack');
+      const btnForward = document.getElementById('btnForward');
+      const currentPageLabel = document.getElementById('currentPage');
+
+      /**
+       * Показывает страницу по ключу и обновляет заголовок.
+       * @param {string} key — ключ страницы (home | canvas | worker)
+       */
+      function showPage(key) {
+        const page = pages[key] || pages.home;
+        document.querySelectorAll('.page').forEach(el => el.classList.remove('active'));
+        document.getElementById(page.elementId).classList.add('active');
+        currentPageLabel.textContent = page.title;
+
+        // При переходе на другую страницу можно освобождать ресурсы анимации/воркера,
+        // но здесь мы просто оставляем всё активным для демонстрации.
+      }
+
+      /**
+       * Обновляет состояние кнопок «Назад» / «Вперёд».
+       */
+      function updateNavButtons() {
+        btnBack.disabled = !history.state || history.state.index <= 0;
+        btnForward.disabled = !history.state || history.state.index >= history.length - 1;
+      }
+
+      /**
+       * Переход на страницу с добавлением записи в историю.
+       * @param {string} key
+       */
+      function navigate(key) {
+        const page = pages[key] || pages.home;
+        const index = (history.state && typeof history.state.index === 'number')
+          ? history.state.index + 1
+          : 1;
+
+        history.pushState({ page: key, index }, page.title, `#${key}`);
+        showPage(key);
+        updateNavButtons();
+      }
+
+      // Обработка кнопок меню
+      document.querySelectorAll('.menu-btn').forEach(btn => {
+        btn.addEventListener('click', () => navigate(btn.dataset.page));
+      });
+
+      // Кнопка «Назад»
+      btnBack.addEventListener('click', () => {
+        if (history.state && history.state.index > 0) {
+          history.back();
+        } else {
+          showMessage('Нет предыдущих страниц в истории.', 'info');
+        }
+      });
+
+      // Кнопка «Вперёд»
+      btnForward.addEventListener('click', () => {
+        if (history.state && history.state.index < history.length - 1) {
+          history.forward();
+        } else {
+          showMessage('Нет следующих страниц в истории.', 'info');
+        }
+      });
+
+      // Событие popstate — пользователь нажал «Назад»/«Вперёд» в браузере
+      window.addEventListener('popstate', (event) => {
+        const state = event.state;
+        if (state && state.page) {
+          showPage(state.page);
+        } else {
+          // Если state отсутствует — показываем главную
+          showPage('home');
+        }
+        updateNavButtons();
+      });
+
+      // Инициализация: если в URL есть хэш — открываем соответствующую страницу
+      const initialKey = (location.hash || '#home').replace('#', '');
+      const initialPage = pages[initialKey] ? initialKey : 'home';
+      history.replaceState({ page: initialPage, index: 0 }, pages[initialPage].title, `#${initialPage}`);
+      showPage(initialPage);
+      updateNavButtons();
+    })();
+
+    // ============================================================
+    // 2. ГРАФИКА И АНИМАЦИЯ (Canvas + requestAnimationFrame)
+    // ============================================================
+    (function initCanvasAnimation() {
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+      const fpsCounter = document.getElementById('fpsCounter');
+      const chkTrails = document.getElementById('chkTrails');
+
+      // Массив частиц
+      const particles = [];
+      const MAX_PARTICLES = 500;
+
+      // Класс частицы
+      class Particle {
+        constructor(x, y) {
+          this.x = x;
+          this.y = y;
+          this.vx = (Math.random() - 0.5) * 3;
+          this.vy = (Math.random() - 0.5) * 3;
+          this.radius = Math.random() * 4 + 1;
+          // HSL-цвет для яркости
+          this.hue = Math.random() * 360;
+        }
+
+        update(width, height) {
+          this.x += this.vx;
+          this.y += this.vy;
+
+          // Отскок от границ
+          if (this.x - this.radius < 0 || this.x + this.radius > width) {
+            this.vx *= -1;
+            this.x = Math.max(this.radius, Math.min(width - this.radius, this.x));
+          }
+          if (this.y - this.radius < 0 || this.y + this.radius > height) {
+            this.vy *= -1;
+            this.y = Math.max(this.radius, Math.min(height - this.radius, this.y));
+          }
+        }
+
+        draw(ctx) {
+          ctx.beginPath();
+          ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+          ctx.fillStyle = `hsl(${this.hue}, 80%, 60%)`;
+          ctx.fill();
+        }
+      }
+
+      // Добавление частиц
+      function addParticles(count, x, y) {
+        const cx = x !== undefined ? x : canvas.width / 2;
+        const cy = y !== undefined ? y : canvas.height / 2;
+
+        for (let i = 0; i < count; i++) {
+          if (particles.length >= MAX_PARTICLES) break;
+          particles.push(new Particle(cx + (Math.random() - 0.5) * 40, cy + (Math.random() - 0.5) * 40));
+        }
+      }
+
+      // Очистка
+      function clearCanvas() {
+        particles.length = 0;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+
+      // Обработчики
+      document.getElementById('btnAddParticles').addEventListener('click', () => addParticles(10));
+      document.getElementById('btnClearCanvas').addEventListener('click', clearCanvas);
+      canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+        addParticles(15, x, y);
+      });
+
+      // FPS-счётчик
+      let lastFpsUpdate = performance.now();
+      let framesSinceUpdate = 0;
+
+      // Основной цикл анимации
+      let lastTime = performance.now();
+
+      function animate(now) {
+        const delta = now - lastTime;
+        lastTime = now;
+
+        // Шлейфы: полупрозрачная заливка вместо полной очистки
+        if (chkTrails.checked) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // Обновление и отрисовка частиц
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.update(canvas.width, canvas.height);
+          p.draw(ctx);
+        }
+
+        // FPS
+        framesSinceUpdate++;
+        if (now - lastFpsUpdate >= 500) {
+          const fps = Math.round((framesSinceUpdate * 1000) / (now - lastFpsUpdate));
+          fpsCounter.textContent = fps;
+          framesSinceUpdate = 0;
+          lastFpsUpdate = now;
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Старт
+      addParticles(30);
+      requestAnimationFrame(animate);
+    })();
+
+    // ============================================================
+    // 3. ВЕБ-ВОРКЕР (фоновые вычисления)
+    // ============================================================
+    (function initWebWorker() {
+      const btnStart = document.getElementById('btnStartWorker');
+      const btnStop = document.getElementById('btnStopWorker');
+      const statusEl = document.getElementById('workerStatus');
+      const resultEl = document.getElementById('workerResult');
+      const timeEl = document.getElementById('workerTime');
+      const inputEl = document.getElementById('workerInput');
+
+      let worker = null;
+
+      /**
+       * Обновляет блок статуса.
+       */
+      function setStatus(text, type = 'info') {
+        statusEl.textContent = text;
+        statusEl.className = `status ${type}`;
+      }
+
+      // Проверка поддержки Web Workers
+      if (typeof Worker === 'undefined') {
+        setStatus('Ваш браузер не поддерживает Web Workers.', 'error');
+        btnStart.disabled = true;
+        return;
+      }
+
+      btnStart.addEventListener('click', () => {
+        const n = parseInt(inputEl.value, 10);
+
+        if (!Number.isFinite(n) || n < 1 || n > 5000000) {
+          setStatus('Ошибка: введите число от 1 до 5 000 000.', 'error');
+          return;
+        }
+
+        // Если воркер уже работает — завершаем
+        if (worker) {
+          worker.terminate();
+          worker = null;
+        }
+
+        // Создаём воркер
+        try {
+          worker = new Worker('worker.js');
+        } catch (err) {
+          setStatus(`Не удалось создать воркер: ${err.message}`, 'error');
+          return;
+        }
+
+        btnStart.disabled = true;
+        btnStop.disabled = false;
+        resultEl.textContent = '—';
+        timeEl.textContent = '—';
+        setStatus(`Вычисление запущено (N = ${n.toLocaleString('ru-RU')})…`, 'info');
+
+        // Отправляем данные в воркер
+        worker.postMessage({ type: 'computePrimesSum', n });
+
+        // Успешный ответ
+        worker.onmessage = (e) => {
+          const { type, payload } = e.data || {};
+
+          if (type === 'result') {
+            setStatus('Вычисление успешно завершено.', 'success');
+            resultEl.textContent = payload.sum.toLocaleString('ru-RU');
+            timeEl.textContent = `${payload.time} мс`;
+            btnStart.disabled = false;
+            btnStop.disabled = true;
+            worker.terminate();
+            worker = null;
+          } else if (type === 'progress') {
+            setStatus(`Вычисление… ${payload.percent}%`, 'info');
+          }
+        };
+
+        // Ошибка в воркере
+        worker.onerror = (err) => {
+          setStatus(`Ошибка воркера: ${err.message || 'неизвестная ошибка'}`, 'error');
+          btnStart.disabled = false;
+          btnStop.disabled = true;
+          if (worker) {
+            worker.terminate();
+            worker = null;
+          }
+        };
+      });
+
+      btnStop.addEventListener('click', () => {
+        if (worker) {
+          worker.terminate();
+          worker = null;
+          setStatus('Вычисление остановлено пользователем.', 'warning');
+          btnStart.disabled = false;
+          btnStop.disabled = true;
+        }
+      });
+    })();
+
+    // ============================================================
+    // Вспомогательная функция для уведомлений (используется в навигации)
+    // ============================================================
+    function showMessage(text, type = 'info') {
+      // Простое уведомление через статус-бар внизу экрана
+      let bar = document.getElementById('toast');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'toast';
+        bar.style.cssText = `
+          position: fixed; bottom: 20px; right: 20px;
+          background: #1e293b; color: #f8fafc;
+          padding: 12px 20px; border-radius: 8px;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+          font-size: 14px; z-index: 1000;
+          transition: opacity 0.3s;
+        `;
+        document.body.appendChild(bar);
+      }
+      bar.textContent = text;
+      bar.style.opacity = '1';
+      clearTimeout(bar._timer);
+      bar._timer = setTimeout(() => { bar.style.opacity = '0'; }, 2500);
+    }
+  </script>
+</body>
+</html>
